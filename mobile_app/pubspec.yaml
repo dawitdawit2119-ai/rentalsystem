@@ -1,0 +1,47 @@
+name: et_rental_mobile
+description: "Ethiopian Digital Rental Contract & Escrow Platform Mobile App - Compliant with Rent Control Proclamation No. 1320/2024"
+publish_to: "none"
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.2.0 <4.0.0"
+  flutter: ">=3.16.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+
+  # State Management
+  flutter_bloc: ^8.1.6
+  equatable: ^2.0.5
+
+  # Network & REST
+  dio: ^5.4.3+1
+
+  # Security & Key Management
+  flutter_secure_storage: ^9.2.2
+  crypto: ^3.0.3
+
+  # Routing
+  go_router: ^14.1.4
+
+  # QR Code rendering for audit trail & Woreda validation
+  qr_flutter: ^4.1.0
+
+  # Internationalization & Formatting
+  intl: ^0.19.0
+
+  # Typography (Google Fonts supporting Noto Sans Ethiopic)
+  google_fonts: ^6.2.1
+
+  # Unique identifier generation
+  uuid: ^4.4.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true

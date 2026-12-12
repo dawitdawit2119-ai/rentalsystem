@@ -1,0 +1,64 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ethiopian_rentals_postgres
+    restart: always
+    environment:
+      POSTGRES_USER: rentals_admin
+      POSTGRES_PASSWORD: Secr3tRentals2024!
+      POSTGRES_DB: ethiopian_rentals_db
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rentals_admin -d ethiopian_rentals_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - rentals_net
+
+  redis:
+    image: redis:7-alpine
+    container_name: ethiopian_rentals_redis
+    restart: always
+    command: ["redis-server", "--requirepass", "redis_secure_password_2024"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "redis_secure_password_2024", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - rentals_net
+
+  ocr-service:
+    build:
+      context: ../ocr_service
+      dockerfile: Dockerfile
+    container_name: ethiopian_rentals_ocr
+    restart: always
+    environment:
+      OCR_ENGINE: tesseract
+      TESSERACT_LANGS: amh+eng
+    ports:
+      - "8000:8000"
+    networks:
+      - rentals_net
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+
+networks:
+  rentals_net:
+    driver: bridge

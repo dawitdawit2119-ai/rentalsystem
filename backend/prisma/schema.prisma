@@ -1,0 +1,265 @@
+// ==============================================================================
+// Ethiopian Digital Rental Contract & Escrow Platform - Prisma Database Schema
+// Fully Compliant with Rent Control & Registration Proclamation No. 1320/2024
+// ==============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ------------------------------------------------------------------------------
+// Enums
+// ------------------------------------------------------------------------------
+
+enum UserRole {
+  LANDLORD
+  TENANT
+  WOREDA_OFFICIAL
+  PLATFORM_ADMIN
+}
+
+enum ContractStatus {
+  DRAFT
+  AWAITING_SIGNATURES
+  ESCROW_FUNDED
+  SIGNED_AND_REGISTERED
+  ACTIVE
+  TERMINATED
+  EXPIRED
+  VOID
+}
+
+enum ComplianceStatus {
+  PENDING_REGISTRATION
+  COMPLIANT
+  OVERDUE
+  REJECTED
+  EXEMPT
+}
+
+enum PaymentProvider {
+  CHAPA
+  TELEBIRR
+  CBE_BIRR
+  BANK_TRANSFER
+}
+
+enum EscrowStatus {
+  INITIATED
+  HELD
+  RELEASED_TO_LANDLORD
+  REFUNDED_TO_TENANT
+  DISPUTED
+  FAILED
+}
+
+enum TransactionType {
+  INITIAL_ESCROW_PAYMENT
+  FIRST_MONTH_RENT_DISBURSEMENT
+  SECURITY_DEPOSIT_HOLD
+  MONTHLY_RENT_PAYMENT
+  DEPOSIT_REFUND
+  PLATFORM_FEE_COLLECTION
+  DISPUTE_SETTLEMENT
+}
+
+enum SignerRole {
+  LANDLORD
+  TENANT
+  WOREDA_OFFICIAL
+}
+
+// ------------------------------------------------------------------------------
+// Models
+// ------------------------------------------------------------------------------
+
+model User {
+  id                  String             @id @default(uuid())
+  finHash             String             @unique // Strictly SHA-256 hash of Fayda FIN (never plain FIN)
+  fullNameEn          String
+  fullNameAm          String?
+  phone               String             @unique
+  email               String?            @unique
+  dateOfBirth         DateTime?
+  gender              String?
+  address             String?
+  role                UserRole           @default(TENANT)
+  isVerified          Boolean            @default(true)
+  faydaKycData        Json?              // Non-sensitive KYC demographic claims
+  bankName            String?
+  bankAccountNumber   String?
+  telebirrWalletPhone String?
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  // Relations
+  properties          Property[]
+  contractsAsLandlord Contract[]         @relation("LandlordContracts")
+  contractsAsTenant   Contract[]         @relation("TenantContracts")
+  woredaProfile       WoredaOfficial?
+  signatures          ContractSignature[]
+  payerTransactions   EscrowTransaction[] @relation("PayerTransactions")
+  payeeTransactions   EscrowTransaction[] @relation("PayeeTransactions")
+
+  @@index([finHash])
+  @@index([phone])
+  @@index([role])
+}
+
+model WoredaOfficial {
+  id                  String             @id @default(uuid())
+  userId              String             @unique
+  user                User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  employeeId          String             @unique
+  region              String             // e.g., "Addis Ababa"
+  subcity             String             // e.g., "Bole", "Yeka", "Kirkos"
+  woreda              String             // e.g., "01", "02", "03"
+  department          String             @default("Housing Administration & Registration Bureau")
+  isActive            Boolean            @default(true)
+  registeredContracts Contract[]         @relation("WoredaRegistrar")
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  @@index([region, subcity, woreda])
+  @@index([employeeId])
+}
+
+model Property {
+  id                  String             @id @default(uuid())
+  landlordId          String
+  landlord            User               @relation(fields: [landlordId], references: [id])
+  title               String
+  description         String?
+  propertyType        String             // Residential, Commercial, Condominium, Villa, Apartment
+  region              String             // Region / City Admin (e.g. Addis Ababa)
+  subcity             String             // Subcity (e.g. Bole)
+  woreda              String             // Woreda (e.g. 03)
+  houseNumber         String
+  kebele              String?
+  bedrooms            Int                @default(1)
+  bathrooms           Int                @default(1)
+  areaSqm             Float?
+  baseMonthlyRent     Float              // Rent in ETB
+  previousRentAmount  Float?             // For Proclamation 1320/2024 escalation auditing
+  titleDeedNumber     String?
+  isActive            Boolean            @default(true)
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  contracts           Contract[]
+
+  @@index([landlordId])
+  @@index([region, subcity, woreda])
+}
+
+model Contract {
+  id                     String             @id @default(uuid())
+  contractNumber         String             @unique // e.g., "ET-RENT-2024-AA-BOLE-0082"
+  propertyId             String
+  property               Property           @relation(fields: [propertyId], references: [id])
+  landlordId             String
+  landlord               User               @relation("LandlordContracts", fields: [landlordId], references: [id])
+  tenantId               String
+  tenant                 User               @relation("TenantContracts", fields: [tenantId], references: [id])
+  status                 ContractStatus     @default(DRAFT)
+  complianceStatus       ComplianceStatus   @default(PENDING_REGISTRATION)
+  
+  // Financial terms in ETB
+  rentAmount             Float              // Monthly rent in ETB
+  securityDeposit        Float              // Max 2 months rent under Proclamation 1320/2024
+  platformFee            Float              // 2.0% - 3.0% platform escrow fee
+  totalInitialEscrow     Float              // rentAmount + securityDeposit + platformFee
+  currency               String             @default("ETB")
+  
+  // Lease timing
+  leaseDurationMonths    Int                @default(12)
+  startDate              DateTime
+  endDate                DateTime
+  signedAt               DateTime?          // Execution date when both parties signed
+  handoverConfirmedAt    DateTime?          // Tenant handover acknowledgment
+  
+  // Registration and Proclamation 1320/2024 compliance
+  registeredAt           DateTime?          // Official Woreda registration timestamp
+  registrationNumber     String?            @unique // Woreda official seal number
+  woredaOfficialId       String?
+  woredaRegistrar        WoredaOfficial?    @relation("WoredaRegistrar", fields: [woredaOfficialId], references: [id])
+  registrationDeadline   DateTime?          // signedAt + 30 days statutory limit
+  
+  // Cryptographic and PDF records
+  pdfUrl                 String?
+  pdfHash                String?            // SHA-256 of generated bilingual PDF
+  qrCodeData             String?            // Dynamic URL for woreda / legal scan verification
+  termsAndConditions     String?            // Standard + customized clauses compliant with law
+  utilityResponsibilities Json?             // Responsibility map for utilities (water, elec, sanitation)
+  
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @updatedAt
+
+  // Relations
+  signatures             ContractSignature[]
+  escrowTransactions     EscrowTransaction[]
+
+  @@index([status])
+  @@index([complianceStatus])
+  @@index([landlordId])
+  @@index([tenantId])
+  @@index([propertyId])
+  @@index([registrationDeadline])
+  @@index([contractNumber])
+}
+
+model ContractSignature {
+  id               String       @id @default(uuid())
+  contractId       String
+  contract         Contract     @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  signerId         String
+  signer           User         @relation(fields: [signerId], references: [id])
+  signerRole       SignerRole
+  faydaFinHash     String       // Cryptographic proof: FIN hash of signer at moment of OTP verification
+  otpTransactionId String       // Fayda eKYC transaction reference
+  signatureHash    String       // SHA-256 hash of signature bundle
+  ipAddress        String?
+  userAgent        String?
+  signedAt         DateTime     @default(now())
+
+  @@unique([contractId, signerRole])
+  @@index([contractId])
+  @@index([signerId])
+}
+
+model EscrowTransaction {
+  id                     String           @id @default(uuid())
+  contractId             String
+  contract               Contract         @relation(fields: [contractId], references: [id])
+  payerId                String
+  payer                  User             @relation("PayerTransactions", fields: [payerId], references: [id])
+  payeeId                String
+  payee                  User             @relation("PayeeTransactions", fields: [payeeId], references: [id])
+  amount                 Float            // Total gross amount in ETB
+  platformFee            Float            @default(0.0)
+  netAmount              Float            // Amount to be disbursed
+  currency               String           @default("ETB")
+  type                   TransactionType
+  status                 EscrowStatus     @default(INITIATED)
+  provider               PaymentProvider
+  providerReference      String?          @unique // External transaction reference (Chapa tx_ref / Telebirr outTradeNo)
+  providerPaymentUrl     String?          // Checkout URL generated by gateway
+  releaseCondition       String?          // e.g. "TENANT_HANDOVER_CONFIRMED"
+  heldAt                 DateTime?
+  releasedAt             DateTime?
+  failureReason          String?
+  metadata               Json?
+  createdAt              DateTime         @default(now())
+  updatedAt              DateTime         @updatedAt
+
+  @@index([contractId])
+  @@index([payerId])
+  @@index([payeeId])
+  @@index([status])
+  @@index([providerReference])
+}
